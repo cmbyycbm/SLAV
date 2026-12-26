@@ -10,6 +10,8 @@ import { SoftBody, softnessOf, type Capsule, type PhysicsTweak } from '../physic
 import type { TextureStore } from '../scene/textures';
 import type { Vfs } from '../core/vfs';
 import { settings } from '../core/settings';
+import { decodeText } from '../formats/binary';
+import { parseHdt, type HdtBone } from '../physics/hdt';
 
 /** Serializable description of an actor. This is what undo, sessions and looks store. */
 export interface ActorState {
@@ -18,7 +20,7 @@ export interface ActorState {
 }
 export const newActorState = (profile: string): ActorState => ({ profile, sliders: {}, weight: 100, scale: 1, tint: '#ffffff', roughness: 0.62, visible: true, physics: true, tweaks: {}, hiddenShapes: [] });
 
-interface Part { path: string; mesh: THREE.Mesh; shape: NifShape; base: Float32Array; thin?: Float32Array; morphs: Map<string, Morph>; weld?: Uint32Array; tint: THREE.Color }
+interface Part { path: string; /** BodySlide project this mesh came from */ set?: BodySet; baseUv?: Float32Array; mesh: THREE.Mesh; shape: NifShape; base: Float32Array; thin?: Float32Array; morphs: Map<string, Morph>; weld?: Uint32Array; tint: THREE.Color }
 export interface SliderInfo { name: string; label: string; category: string; def?: SliderDef; source: 'bodyslide' | 'racemenu' }
 export interface ActorDeps { vfs: Vfs; textures: TextureStore; bodies: BodySlide; world: THREE.Object3D; skins: THREE.Object3D }
 
@@ -27,7 +29,7 @@ export const scaleRange = (family: string): [number, number] => (family === 'cha
 
 export class Actor {
   readonly root = new THREE.Group(); readonly bones = new Map<string, THREE.Bone>(); readonly restWorld = new Map<string, THREE.Matrix4>(); readonly weighted = new Set<string>();
-  readonly uniforms = softUniforms(); parts: Part[] = []; soft!: SoftBody; sliders: SliderInfo[] = []; warnings: string[] = []; scale = 1; set?: BodySet;
+  readonly uniforms = softUniforms(); parts: Part[] = []; soft!: SoftBody; sliders: SliderInfo[] = []; warnings: string[] = []; scale = 1; set?: BodySet; /** `set` plus its hands and feet */ sets: BodySet[] = []; readonly hdt = new Map<string, HdtBone>();
   private rest = new Map<THREE.Bone, { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }>(); private boneList: THREE.Bone[] = []; private dead = false; private skeletons = new Map<string, THREE.Skeleton>();
   private maps = new Map<Clip, (THREE.Bone | undefined)[]>();
   constructor(readonly profile: Profile, readonly state: ActorState, private deps: ActorDeps) {}
@@ -39,10 +41,15 @@ export class Actor {
     const paths = [...(state.parts ?? profile.parts)];
     a.set = deps.bodies.sets.find(s => s.id === state.bodySet);
     if (a.set) {
-      const slot = a.set.bodySlot, i = slot ? paths.findIndex(p => p.replace(/(_[01])?\.nif$/, '') === slot.replace(/\.nif$/, '')) : -1, j = i >= 0 ? i : paths.findIndex(p => /body(_[01])?\.nif$/.test(p));
-      const src = deps.bodies.sourcePath(a.set); if (deps.vfs.has(src)) { if (j >= 0) paths.splice(j, 1); await a.addPart(src, true); } else { a.warnings.push(`BodySlide mesh is missing: ${src}`); a.set = undefined; }
+      const src = deps.bodies.sourcePath(a.set), at = (s: BodySet) => paths.findIndex(p => p.replace(/(_[01])?\.nif$/, '') === s.bodySlot.replace(/\.nif$/, ''));
+      if (deps.vfs.has(src)) {
+        const i = at(a.set), j = i >= 0 ? i : paths.findIndex(p => /body(_[01])?\.nif$/.test(p)); if (j >= 0) paths.splice(j, 1); await a.addPart(src, a.set); a.sets.push(a.set);
+        // hands and feet follow unless the user took that mesh off or put on something else
+        for (const s of deps.bodies.companions(a.set, profile.sex)) { const k = at(s); if (k < 0 && state.parts) continue; await a.addPart(deps.bodies.sourcePath(s), s).then(() => { if (k >= 0) paths.splice(k, 1); a.sets.push(s); }, e => a.warnings.push(`${s.name}: ${e.message}`)); }
+      } else { a.warnings.push(`BodySlide mesh is missing: ${src}`); a.set = undefined; }
     }
     for (const p of paths) await a.addPart(p).catch(e => a.warnings.push(`${p.replace(/^.*\//, '')}: ${e.message}`));
+    a.root.updateMatrixWorld(true); for (const [n, b] of a.bones) if (!a.restWorld.has(n)) a.restWorld.set(n, b.matrixWorld.clone());
     await a.loadSliders(); a.refresh(); a.soft = new SoftBody(a); a.fitCapsules(); a.applyLook();
     deps.world.add(a.root); return a;
   }
@@ -61,8 +68,33 @@ export class Actor {
       else for (const c of nif.nodes.get(r)!.children) if (nif.nodes.has(c)) { const known = this.bones.has(nif.nodes.get(c)!.name); visit(c, known ? this.root : this.bones.get(nif.nodes.get(r)!.name) ?? this.root); }
   }
 
-  private async addPart(path: string, fromSet = false) {
-    const { vfs } = this.deps, nif = parseNif(await vfs.read(path)); this.addNodes(nif); if (this.dead) return;
+  /**
+   * Skin bones the skeleton lacks end up loose under the root when the mesh does not say where they belong.
+   * Hang each one on the known bone it shares the most skin with, at its place in the bind pose.
+   */
+  private anchorBones(nif: Nif, known: Set<string>) {
+    const series = (n: string): [string, number] => { const m = /^(.*?)(\d+)(\D*)$/.exec(n.replace(/ ?\[.*\]$/, '')); return m ? [m[1] + m[3], +m[2]] : [n, 0]; };
+    const top = (b?: THREE.Object3D) => !b || b.parent === this.root || b.parent?.parent === this.root, under = (b: THREE.Object3D | null | undefined, a?: THREE.Object3D) => { for (; b; b = b.parent) if (b === a) return true; return false; };
+    for (const s of nif.shapes) {
+      if (!s.bones || !s.skinIndex || !s.skinWeight) continue; const names = s.bones.map(b => b.name), loose = new Set(names.map((n, i) => (!known.has(n) && top(this.bones.get(n)) ? i : -1)).filter(i => i >= 0)); if (!loose.size) continue;
+      const share = new Map<number, Float32Array>([...loose].map(i => [i, new Float32Array(names.length)])), { skinIndex: si, skinWeight: sw } = s;
+      for (let v = 0; v < si.length; v += 4) for (let a = 0; a < 4; a++) { const l = sw[v + a] > 0 ? share.get(si[v + a]) : undefined; if (l) for (let b = 0; b < 4; b++) if (b !== a) l[si[v + b]] += Math.min(sw[v + a], sw[v + b]); }
+      while (loose.size) { // strongest link first and numbered chains in order, so new bones build up from the body
+        let best = 0, child = -1, parent = -1; const wait = (c: number) => [...loose].some(o => o !== c && series(names[o])[0] === series(names[c])[0] && series(names[o])[1] < series(names[c])[1]);
+        for (const ordered of [true, false]) for (const c of loose) if (best && !ordered) break; else if (!ordered || !wait(c)) share.get(c)!.forEach((w, i) => { if (w > best && !loose.has(i) && !under(this.bones.get(names[i]), this.bones.get(names[c]))) { best = w; child = c; parent = i; } }); if (child < 0) break; loose.delete(child);
+        const p = this.bones.get(names[parent]); if (!p) continue; let b = this.bones.get(names[child]); if (!b) { b = new THREE.Bone(); b.name = names[child]; this.boneList.push(b); this.bones.set(b.name, b); }
+        new THREE.Matrix4().fromArray(s.bones[parent].inverseBind).multiply(mat.fromArray(s.bones[child].inverseBind).invert()).decompose(b.position, b.quaternion, b.scale); p.add(b); this.rest.set(b, { p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() });
+      }
+    }
+  }
+  private async loadHdt(ref: string) {
+    const p = ref.replace(/\\/g, '/').replace(/^\/?(data\/)?/i, ''); if (!this.deps.vfs.has(p)) return;
+    try { for (const b of parseHdt(decodeText(await this.deps.vfs.read(p)))) this.hdt.set(b.name, b); } catch (e) { this.warnings.push(`${p}: ${(e as Error).message}`); }
+  }
+
+  private async addPart(path: string, set?: BodySet) {
+    const { vfs } = this.deps, fromSet = !!set, nif = parseNif(await vfs.read(path)), known = new Set(this.bones.keys()); this.addNodes(nif); this.anchorBones(nif, known); if (this.dead) return;
+    const hdt = nif.extra['HDT Skinned Mesh Physics Object']; if (hdt) await this.loadHdt(hdt);
     const thinPath = !fromSet && /_1\.nif$/.test(path) ? path.replace(/_1\.nif$/, '_0.nif') : '', thin = thinPath && vfs.has(thinPath) ? parseNif(await vfs.read(thinPath)) : undefined;
     const tri = !fromSet && nif.extra.BODYTRI ? await this.deps.bodies.bodyTri(nif.extra.BODYTRI.replace(/\\/g, '/').toLowerCase()).catch(() => undefined) : undefined;
     this.root.updateMatrixWorld(true);
@@ -80,7 +112,7 @@ export class Actor {
       } else { mesh = new THREE.Mesh(g, m); (this.bones.get(nif.nodes.get(s.node)?.name ?? '') ?? this.root).add(mesh); }
       mesh.name = s.name; mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; mesh.userData.actor = this;
       const twin = thin?.shapes.find(t => t.name === s.name && t.positions.length === s.positions.length) ?? (thin?.shapes.length === 1 && nif.shapes.length === 1 && thin.shapes[0].positions.length === s.positions.length ? thin.shapes[0] : undefined);
-      this.parts.push({ path, mesh, shape: s, base: s.positions, thin: twin?.positions, morphs: new Map(tri?.get(s.name)), tint: new THREE.Color(...(s.material.tint ?? [1, 1, 1])) });
+      this.parts.push({ path, set, baseUv: s.uvs?.slice(), mesh, shape: s, base: s.positions, thin: twin?.positions, morphs: new Map(tri?.get(s.name)), tint: new THREE.Color(...(s.material.tint ?? [1, 1, 1])) });
     }
   }
 
@@ -95,32 +127,35 @@ export class Actor {
   }
 
   // ---- body shape
+  private allSliders() { return this.sets.flatMap(s => s.sliders); }
   private async loadSliders() {
     const cat = this.deps.bodies.categories, seen = new Set<string>();
-    for (const d of this.set?.sliders ?? []) { if (seen.has(d.name) || d.hidden || d.uv) continue; seen.add(d.name); this.sliders.push({ name: d.name, label: cat.get(d.name)?.label ?? d.name, category: d.zap ? 'Zaps' : cat.get(d.name)?.category ?? 'Other', def: d, source: 'bodyslide' }); }
+    for (const d of this.allSliders()) { if (seen.has(d.name) || d.hidden) continue; seen.add(d.name); this.sliders.push({ name: d.name, label: cat.get(d.name)?.label ?? d.name, category: d.zap ? 'Zaps' : cat.get(d.name)?.category ?? 'Other', def: d, source: 'bodyslide' }); }
     for (const p of this.parts) for (const n of p.morphs.keys()) if (!seen.has(n)) { seen.add(n); this.sliders.push({ name: n, label: cat.get(n)?.label ?? n, category: cat.get(n)?.category ?? 'Other', source: 'racemenu' }); }
-    await Promise.all((this.set?.sliders ?? []).filter(d => !d.uv && this.sliderAmount(d) !== 0).map(d => this.fetchMorph(d.name)));
+    await this.syncSliders();
   }
   private fetched = new Set<string>();
   private async fetchMorph(name: string) {
-    if (!this.set || this.fetched.has(name)) return; this.fetched.add(name); const src = this.deps.bodies.sourcePath(this.set);
-    for (const { shape, morph } of await this.deps.bodies.slider(this.set, name)) for (const p of this.parts) if (p.path === src && p.shape.name === shape) p.morphs.set(name, morph);
+    if (this.fetched.has(name)) return; this.fetched.add(name);
+    for (const s of this.sets) for (const { shape, morph } of await this.deps.bodies.slider(s, name)) for (const p of this.parts) if (p.set === s && p.shape.name === shape) p.morphs.set(name, morph);
   }
   sliderValue(i: SliderInfo) { return this.state.sliders[i.name] ?? (i.def ? i.def.small + (i.def.big - i.def.small) * this.state.weight / 100 : 0); }
   private sliderAmount(d: SliderDef) { const x = (this.state.sliders[d.name] ?? d.small + (d.big - d.small) * this.state.weight / 100) / 100; return d.invert ? 1 - x : x; }
   async setSlider(name: string, value: number | undefined) { if (value === undefined) delete this.state.sliders[name]; else this.state.sliders[name] = value; await this.fetchMorph(name); this.dirty = true; }
-  async syncSliders() { await Promise.all((this.set?.sliders ?? []).filter(d => !d.uv && this.sliderAmount(d) !== 0).map(d => this.fetchMorph(d.name))); this.dirty = true; }
+  async syncSliders() { await Promise.all(this.allSliders().filter(d => this.sliderAmount(d) !== 0).map(d => this.fetchMorph(d.name))); this.dirty = true; }
   dirty = false;
 
   /** Rebuild vertex positions from base mesh, weight and sliders. */
   refresh() {
-    this.dirty = false; const defs = new Map(this.set?.sliders.map(d => [d.name, d])), w = this.state.weight / 100;
+    this.dirty = false; const all = new Map(this.sets.map(s => [s, new Map(s.sliders.map(d => [d.name, d]))])), w = this.state.weight / 100;
     for (const p of this.parts) {
-      if (!p.thin && !p.morphs.size) continue; const attr = p.mesh.geometry.attributes.position as THREE.BufferAttribute, out = attr.array as Float32Array, n = out.length / 3; let zap: Uint8Array | undefined;
+      if (!p.thin && !p.morphs.size) continue; const defs = p.set && all.get(p.set), attr = p.mesh.geometry.attributes.position as THREE.BufferAttribute, out = attr.array as Float32Array, n = out.length / 3; let zap: Uint8Array | undefined;
       if (p.thin) for (let i = 0; i < out.length; i++) out[i] = p.thin[i] + (p.base[i] - p.thin[i]) * w; else out.set(p.base);
+      const uva = p.mesh.geometry.attributes.uv as THREE.BufferAttribute | undefined, uv = uva?.array as Float32Array | undefined; if (uv && p.baseUv && defs && [...p.morphs.keys()].some(k => defs.get(k)?.uv)) { uv.set(p.baseUv); uva!.needsUpdate = true; }
       for (const [name, m] of p.morphs) {
-        const d = defs.get(name), k = d ? this.sliderAmount(d) : (this.state.sliders[name] ?? 0) / 100; if (!k) continue;
+        const d = defs?.get(name), k = d ? this.sliderAmount(d) : (this.state.sliders[name] ?? 0) / 100; if (!k) continue;
         if (d?.zap) { zap ??= new Uint8Array(n); if (k > 0) for (const i of m.index) zap[i] = 1; continue; }
+        if (d?.uv) { if (uv) for (let i = 0; i < m.index.length; i++) { const o = m.index[i] * 2; if (o < uv.length) { uv[o] += m.delta[i * 3] * k; uv[o + 1] += m.delta[i * 3 + 1] * k; } } continue; }
         for (let i = 0; i < m.index.length; i++) { const o = m.index[i] * 3; if (o >= out.length) continue; out[o] += m.delta[i * 3] * k; out[o + 1] += m.delta[i * 3 + 1] * k; out[o + 2] += m.delta[i * 3 + 2] * k; }
       }
       const src = p.shape.indices, idx = p.mesh.geometry.index!, ia = idx.array as Uint16Array; let c = 0;

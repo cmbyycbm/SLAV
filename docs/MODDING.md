@@ -27,3 +27,11 @@ export default { id: 'me.thing', name: 'Thing', setup(slav) { /* … */ } };
 ```
 
 `families` matches the folder under `meshes/actors`. `bones` turns skeleton bones into springs. `regions` are soft volumes for meshes without such bones; `offset` is in game units (right, forward, up) from the bone in the rest pose. `softness` (0–1) sets how far skin yields to contact. Patterns are case-insensitive regular expressions, and the first match wins.
+
+Meshes that name an HDT-SMP file (`HDT Skinned Mesh Physics Object`) need no rules: every bone with mass in that file that also moves skin becomes a spring. Rules win when both cover a bone. Constraints and collision shapes in the file are not used; contact comes from the fitted capsules.
+
+## Bodies and creatures
+
+- Bones that a mesh uses but the skeleton lacks are attached to the bone they share the most skin with, at their bind pose.
+- Actors → Body mesh lists every mesh whose folder or name mentions the creature and whose skin fits its skeleton, so variants can live in any folder.
+- FOMOD installers are read by `src/core/fomod.ts`. File conditions are checked against the other imported mods.

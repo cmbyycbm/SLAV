@@ -9,6 +9,9 @@ import { installPack, loadRepo, packKey, type Repo } from '../library/repos';
 import { newEnv, presets, type EnvState } from '../scene/environment';
 import { commands, type Panel } from '../core/plugins';
 import { Euler, Quaternion, Vector3 } from 'three';
+import { findBodies } from '../library/bodies';
+import { hasOptions } from '../core/fomod';
+import { installerDialog } from './installer';
 import { renderLibrary } from './library';
 import { ask, btn, color, h, iconBtn, note, pickFiles, pickFrom, row, section, select, slider, toggle } from './dom';
 
@@ -27,6 +30,7 @@ function renderActors(host: HTMLElement, app: App) {
     section('Body', true,
       select('Character', [...(a ? [] : [['', 'Choose…'] as [string, string]]), ...prof.map(p => [p.id, p.family === family ? p.label : `${p.label} (other skeleton)`] as [string, string])], s.profile, v => change({ profile: v, parts: undefined, bodySet: undefined, sliders: {}, hiddenShapes: [] })),
       sets.length ? h('div', { class: 'field' }, h('span', {}, 'BodySlide body'), h('button', { style: 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis', onclick: async () => { const v = await pickFrom('BodySlide body', [{ value: '-', label: 'None', sub: 'Use the installed mesh' }, ...sets.map(x => ({ value: x.id, label: x.name, sub: `${x.sliders.filter(q => !q.hidden).length} sliders` }))]); if (v) change({ bodySet: v === '-' ? '' : v }); } }, a?.set?.name ?? 'None')) : null,
+      a && a.profile.family !== 'character' ? h('div', { class: 'field' }, h('span', {}, 'Body mesh'), h('button', { style: 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis', onclick: async () => { app.bus.emit('status', 'Looking for bodies…'); const l = await findBodies(app.vfs, a.profile).finally(() => app.bus.emit('status', '')), v = await pickFrom(`Bodies for ${a.profile.label}`, [{ value: '-', label: 'Default' }, ...l.map(x => ({ value: x.path, label: x.path.replace(/^.*\//, ''), sub: `${x.path.replace(/[^/]*$/, '')}${x.extra ? ` · ${x.extra} own bones` : ''}` }))]); if (v) change(v === '-' ? { parts: undefined, hiddenShapes: [] } : { parts: [v, ...parts.slice(1)], hiddenShapes: [] }); } }, parts[0]?.replace(/^.*\//, '') ?? 'None')) : null,
       slider('Weight', 0, 100, 1, s.weight, v => live({ weight: v }), { def: 100, done }), slider('Height', lo, hi, 0.01, s.scale, v => live({ scale: v }), { def: 1, done }), color('Skin tint', s.tint, v => live({ tint: v }), done), slider('Skin gloss', 0.2, 1, 0.01, 1.2 - s.roughness, v => live({ roughness: 1.2 - v }), { def: 0.58, done }), toggle('Visible', s.visible, v => change({ visible: v }))),
     a ? shapeSection(app, i) : null,
     section('Meshes and outfits', false, ...parts.map(p => row(h('small', { class: 'grow', style: 'overflow-wrap:anywhere' }, p.replace(/^.*\//, '')), iconBtn('trash', 'Remove', () => change({ parts: parts.filter(x => x !== p) })))),
@@ -87,13 +91,15 @@ function renderScene(host: HTMLElement, app: App) {
 
 // ---------------------------------------------------------------- Mods
 const repos = new Map<string, Repo>();
+/** Shows the installer options of a package. On import this only appears when there is something to decide. */
+async function configure(app: App, m: Mount, fresh = false) { if (!m.fomod || (fresh && !hasOptions(m.fomod.run(m.fomod.choices)))) return; const c = await installerDialog(m); if (c && JSON.stringify(c) !== JSON.stringify(m.fomod.choices)) await app.vfs.choose(m, c); }
 export async function importFiles(app: App, files: { path: string; blob: Blob }[]) {
   if (!files.length) return; const edits = files.filter(f => /slav-edits.*\.json$/i.test(f.path)); for (const f of edits) await app.importEdits(await f.blob.text()); const rest = files.filter(f => !edits.includes(f)); if (!rest.length) { app.toast('Edits imported'); return; }
-  try { const m = await app.vfs.import(rest, { onStatus: s => app.bus.emit('status', s) }); app.toast(`Added ${m.map(x => x.name).join(', ')}`); } catch (e) { fail(app)(e); } finally { app.bus.emit('status', ''); app.bus.emit('ui', undefined); }
+  try { const m = await app.vfs.import(rest, { onStatus: s => app.bus.emit('status', s) }); app.toast(`Added ${m.map(x => x.name).join(', ')}`); app.bus.emit('status', ''); for (const x of m) await configure(app, x, true); } catch (e) { fail(app)(e); } finally { app.bus.emit('status', ''); app.bus.emit('ui', undefined); }
 }
 function renderMods(host: HTMLElement, app: App) {
   const re = () => app.bus.emit('ui', undefined), v = app.vfs, mounts = v.mounts.filter(m => m.kind !== 'builtin').sort((a, b) => a.order - b.order), canFolder = 'showDirectoryPicker' in window, size = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(1)} MB`);
-  const card = (m: Mount) => h('div', { class: 'mount' }, row(h('b', { class: 'grow' }, m.name), toggle('', m.enabled, x => { v.update(m, { enabled: x }).then(re); })), h('small', {}, m.locked ? 'The browser needs permission to open this folder again' : `${(m.entries.length + m.archived.length).toLocaleString()} files${m.size ? ` · ${size(m.size)}` : ''}${m.meta?.version ? ` · v${m.meta.version}` : ''}`), m.error ? h('p', { class: 'note bad' }, m.error) : null, row(m.locked ? btn('Allow', () => v.unlock(m).then(re).catch(fail(app)), 'primary') : null, iconBtn('up', 'Load earlier', () => v.move(m, -1).then(re)), iconBtn('down', 'Load later (wins conflicts)', () => v.move(m, 1).then(re)), h('span', { class: 'grow' }), iconBtn('trash', `Remove ${m.name}`, () => v.remove(m).then(re), 'danger')));
+  const card = (m: Mount) => h('div', { class: 'mount' }, row(h('b', { class: 'grow' }, m.name), toggle('', m.enabled, x => { v.update(m, { enabled: x }).then(re); })), h('small', {}, m.locked ? 'The browser needs permission to open this folder again' : `${(m.entries.length + m.archived.length).toLocaleString()} files${m.size ? ` · ${size(m.size)}` : ''}${m.meta?.version ? ` · v${m.meta.version}` : ''}`), m.error ? h('p', { class: 'note bad' }, m.error) : null, row(m.locked ? btn('Allow', () => v.unlock(m).then(re).catch(fail(app)), 'primary') : null, m.fomod ? btn('Options…', () => configure(app, m).then(re).catch(fail(app))) : null, iconBtn('up', 'Load earlier', () => v.move(m, -1).then(re)), iconBtn('down', 'Load later (wins conflicts)', () => v.move(m, 1).then(re)), h('span', { class: 'grow' }), iconBtn('trash', `Remove ${m.name}`, () => v.remove(m).then(re), 'danger')));
   const fetchRepo = (u: string) => loadRepo(u).then(r => repos.set(u, r)).catch(e => repos.set(u, { url: u, name: u, packs: [], error: (e as Error).message })).finally(re); for (const u of settings.repos) if (!repos.has(u)) { repos.set(u, { url: u, name: u, packs: [] }); fetchRepo(u); }
   const repoView = (u: string) => {
     const r = repos.get(u)!, q = h('input', { type: 'search', placeholder: 'Filter packs' }), list = h('div', { class: 'body' });

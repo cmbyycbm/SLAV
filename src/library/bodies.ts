@@ -1,6 +1,7 @@
 /** Finds skeletons, default meshes and BodySlide projects for any actor folder, so creatures need no hard-coded list. */
 import { parseBodyTri, parseBsd, parseOsd, type Morph } from '../formats/morphs';
 import { parseCategories, parseOsp, parsePresets, type SliderPreset, type SliderSet } from '../formats/bodyslide';
+import { parseNif } from '../formats/nif';
 import type { Vfs } from '../core/vfs';
 
 export interface Profile { id: string; label: string; family: string; sex: 'male' | 'female' | 'any'; hkx: string; nif: string; parts: string[] }
@@ -35,6 +36,23 @@ export function pickProfile(all: Profile[], slot: { family: string; race?: strin
   return (race && fam.find(p => p.id.replace(/\W/g, '').includes(race))) || fam[0];
 }
 
+export interface BodyMesh { path: string; bones: number; /** skin bones the skeleton does not have */ extra: number }
+/**
+ * Meshes that fit a skeleton, wherever a mod keeps them. Creature mods often add variants in folders of their own,
+ * so a mesh counts when most of the bones in its skin exist in the skeleton.
+ */
+export async function findBodies(vfs: Vfs, p: Profile): Promise<BodyMesh[]> {
+  const race = [p.family, ...p.id.split(':').slice(1)].map(w => w.replace(/[\W_]/g, '')).filter(w => w.length > 2), dir = `meshes/actors/${p.family}/`, known = new Set([...parseNif(await vfs.read(p.nif)).nodes.values()].map(n => n.name));
+  const list = vfs.find(/^meshes\/.*(?<!_0)\.nif$/).filter(f => !/skeleton|_1stperson|1stperson|\/animobjects?\/|\/(architecture|landscape|lod|clutter|furniture|dungeons|effects|magic|sky|terrain)\//.test(f) && (f.startsWith(dir) || (!f.startsWith('meshes/actors/character/') && race.some(w => f.replace(/[^\w/]|_/g, '').includes(w))))).slice(0, 600), out: BodyMesh[] = [];
+  for (let i = 0; i < list.length; i += 8) out.push(...(await Promise.all(list.slice(i, i + 8).map(async path => {
+    try { const names = new Set(parseNif(await vfs.read(path)).shapes.flatMap(s => s.bones?.map(b => b.name) ?? [])), hit = [...names].filter(n => known.has(n)).length; return names.size && hit / names.size >= 0.5 ? [{ path, bones: names.size, extra: names.size - hit }] : []; } catch { return []; }
+  }))).flat());
+  return out;
+}
+
+const bare = (x: string) => x.replace(/(_[01])?(\.nif)?$/, ''), HELPER = /do not build|1st ?person|\bref\b|reference|collision/i;
+const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
 /** BodySlide data. Files are parsed when first needed: large body mods ship hundreds of megabytes of slider data. */
 export class BodySlide {
   sets: BodySet[] = []; presets: SliderPreset[] = []; categories = new Map<string, { category: string; label: string }>();
@@ -51,6 +69,21 @@ export class BodySlide {
     await load(/(^|\/)sliderpresets\/.*\.xml$/, t => this.presets.push(...parsePresets(t)));
     await load(/(^|\/)slidercategories\/.*\.xml$/, t => parseCategories(t).forEach((v, k) => this.categories.set(k, v)));
     this.sets.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** The body to use when nothing was chosen: a real, complete body whose output replaces one of the profile's meshes. */
+  defaultFor(p: Profile): BodySet | undefined {
+    const slots = new Set(p.parts.map(bare)); if (p.family === 'character') slots.add(`meshes/actors/character/character assets/${p.sex}body`);
+    const n = (s: BodySet) => s.sliders.filter(x => !x.hidden).length;
+    return this.sets.filter(s => /body/.test(s.bodySlot) && slots.has(bare(s.bodySlot)) && !HELPER.test(s.name) && this.vfs.has(this.sourcePath(s))).sort((a, b) => n(b) - n(a) || a.name.length - b.name.length)[0];
+  }
+  /** Hands and feet of the same body mod, so sliders that cross the seams move every part. */
+  companions(main: BodySet, sex: Profile['sex']): BodySet[] {
+    if (!/\/(fe)?malebody$/.test(bare(main.bodySlot))) return []; const w = words(main.name), names = new Set(main.sliders.map(s => s.name));
+    return ['hands', 'feet'].flatMap(k => {
+      const score = (s: BodySet) => { const o = words(s.name); let same = 0; while (same < w.length && o[same] === w[same]) same++; return same * 10 + s.sliders.filter(x => names.has(x.name)).length / Math.max(1, s.sliders.length); };
+      return this.sets.filter(s => bare(s.bodySlot).endsWith(`/character assets/${sex}${k}`) && !HELPER.test(s.name) && words(s.name)[0] === w[0] && this.vfs.has(this.sourcePath(s))).sort((a, b) => score(b) - score(a)).slice(0, 1);
+    });
   }
 
   sourcePath(s: SliderSet) { return this.file(s.dataFolder, s.sourceFile); }

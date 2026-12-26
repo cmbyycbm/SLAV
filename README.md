@@ -16,8 +16,8 @@ A viewer and pose editor for Skyrim animation packs. It runs in the browser on a
 
 Import the files as downloaded: zip, 7z, rar, BSA or folders.
 
-1. **A skeleton**: XPMSSE, or the game's own `Skyrim - Animations.bsa` and `Skyrim - Meshes0.bsa`/`Meshes1.bsa`. Creatures need the game's files.
-2. **A body**: for sliders, import the BodySlide version of a body mod (HoT, HIMBO, CBBE…) with its `CalienteTools` folder. Every slider the mod defines appears under Actors.
+1. **A skeleton**: XPMSSE, or the game's own `Skyrim - Animations.bsa` and `Skyrim - Meshes0.bsa`/`Meshes1.bsa`. Creatures need the game's files, plus any skeleton replacer their animations were made for.
+2. **A body**: for sliders, import the BodySlide version of a body mod (HoT, HIMBO, CBBE…) as downloaded. If the mod has an installer, its options appear on import and stay changeable under Mods. Every slider the mod defines appears under Actors, and matching hands and feet follow the body. For creature add-ons (such as ABC conversions), replaced meshes load by themselves and extra ones are listed under Actors → Body mesh.
 3. **Textures** for skin and creatures, from the same mods or the game's texture BSAs.
 4. **Animation packs** with their SLAL files. Packs without SLAL files are grouped by file name.
 

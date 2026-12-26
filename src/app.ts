@@ -83,7 +83,7 @@ export class App {
   /** Files changed: rebuild everything on stage so that new bodies, textures and rules show up at once. */
   private async reopen() { const s = this.scenes.find(x => x.id === this.scene?.id) ?? this.scenes[0]; if (!s) return; const old = this.actors; this.actors = []; await this.open(s, s.id === this.scene?.id ? this.stage : 0); for (const a of old) if (!this.actors.includes(a)) a?.dispose(); }
   /** Prefer an installed BodySlide body for humans, so a body mod such as HoT works as soon as it is imported. */
-  private defaultSet(p: Profile) { const bare = (x: string) => x.replace(/(_[01])?(\.nif)?$/, ''), parts = new Set(p.parts.map(bare)); return this.bodies.sets.find(s => s.bodySlot && /body/.test(s.bodySlot) && parts.has(bare(s.bodySlot)) && this.vfs.has(this.bodies.sourcePath(s)))?.id; }
+  private defaultSet(p: Profile) { return this.bodies.defaultFor(p)?.id; }
   private key(s: ActorState) { return JSON.stringify([s.profile, s.parts, s.bodySet]); }
   private async buildActors(cast: ActorState[]) {
     const pool = [...this.actors.filter(Boolean)], deps = { vfs: this.vfs, textures: this.textures, bodies: this.bodies, world: this.view.world, skins: this.view.skins };

@@ -28,3 +28,4 @@ kbd { background: var(--raise); border-radius: 4px; padding: 1px 6px; font: inhe
 }
 @media (max-height: 480px) and (orientation: landscape) { #app, #app.focus { grid-template: "view nav" 1fr "bar nav" auto / minmax(0, 1fr) auto; } .mnav { flex-direction: column; width: 58px; overflow: auto; border-left: 1px solid var(--line); } .tabs button.on { border-bottom-color: transparent; } .insp { justify-self: end; width: min(420px, 62%); height: 100%; border-radius: 0; translate: 100% 0; } .grab { display: none; } }
 @media (prefers-reduced-motion: reduce) { .insp { transition: none; } }
+.installer fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; padding: 6px 10px; display: grid; gap: 6px; } .installer legend { padding: 0 4px; font-size: .85em; } .installer label small { display: block; white-space: normal; overflow-wrap: anywhere; }

@@ -3,6 +3,7 @@ import type { Actor } from '../actors/actor';
 import { UNIT } from '../core/units';
 import { MAX_CONTACTS, MAX_REGIONS } from './shader';
 import builtin from './rules.json';
+import { boneGroup } from './hdt';
 
 export interface SpringRule { id: string; stiffness: number; damping: number; gravity: number; max: number }
 export interface BoneRule extends SpringRule { match: string }
@@ -36,6 +37,8 @@ export class SoftBody {
         seen.add('#' + r.id); const rest = actor.restWorld.get(bone.name)!; add(r, bone, new THREE.Vector3().setFromMatrixPosition(rest).add(U.fromArray(r.offset)).applyMatrix4(rest.clone().invert()));
       }
     }
+    // bones named by the mesh's own physics file and not covered by a rule
+    for (const h of actor.hdt.values()) { const b = actor.bones.get(h.name); if (b && !seen.has(b.name) && actor.weighted.has(b.name)) { seen.add(b.name); add({ id: boneGroup(b.name), stiffness: 280, damping: 6 + 8 * Math.min(1, h.damping), gravity: 0.15 * Math.min(2, Math.max(0, h.gravity)), max: 2.5 }, b); } }
   }
   reset() { for (const s of this.springs) s.live = false; }
 
