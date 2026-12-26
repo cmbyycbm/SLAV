@@ -1,0 +1,1 @@
+[{ "families": "^demo_hound$", "bones": [{ "id": "Hound tail", "match": "Tail[23]$", "stiffness": 120, "damping": 6, "gravity": 0.4, "max": 5 }] }]

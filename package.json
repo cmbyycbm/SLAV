@@ -1,0 +1,37 @@
+{
+  "name": "slav",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Skyrim Load-order Animation Viewer: plays Skyrim animation packs in the browser and on Android",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host --port 4173",
+    "start": "npm run build && npm run preview",
+    "test": "vitest run",
+    "e2e": "node tests/e2e.mjs",
+    "repo": "node tools/repo.mjs",
+    "android:sync": "npm run build && cap sync android",
+    "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/file-transfer": "^3.0.2",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.3",
+    "fflate": "^0.8.4",
+    "libarchive.js": "^2.0.2",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

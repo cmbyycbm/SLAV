@@ -1,0 +1,37 @@
+[
+  {
+    "families": ".*",
+    "softness": [
+      { "match": "hand|finger|foot|toe|head|skull|jaw|horn|claw|hoof|weapon|shield", "value": 0.05 },
+      { "match": "calf|forearm|neck|leg3|wing", "value": 0.35 },
+      { "match": "belly|butt|thigh|breast|pec", "value": 1 },
+      { "match": ".", "value": 0.7 }
+    ],
+    "bones": [
+      { "id": "Chest", "match": "\\b[LR] (Breast|Pec)|breast0?\\d", "stiffness": 260, "damping": 11, "gravity": 0.15, "max": 3 },
+      { "id": "Glutes", "match": "\\b[LR] (Butt|Glute)", "stiffness": 240, "damping": 10, "gravity": 0.15, "max": 3 },
+      { "id": "Belly", "match": "Belly", "stiffness": 220, "damping": 11, "gravity": 0.2, "max": 2.5 },
+      { "id": "Thighs", "match": "\\b[LR] (Front|Rear)Thigh", "stiffness": 380, "damping": 14, "gravity": 0.05, "max": 1.5 },
+      { "id": "Hair, ears and tail", "match": "hair ?\\d|\\bear\\d|TailBone0[3-9]|mane", "stiffness": 300, "damping": 8, "gravity": 0.3, "max": 3 }
+    ],
+    "regions": []
+  },
+  {
+    "families": "^character$|^demo_mannequin$",
+    "regions": [
+      { "id": "Chest left", "bone": "NPC Spine2 [Spn2]", "offset": [-6, 7, 6], "radius": 9, "stiffness": 420, "damping": 13, "gravity": 0.05, "max": 1.6, "unless": "\\bL (Breast|Pec)" },
+      { "id": "Chest right", "bone": "NPC Spine2 [Spn2]", "offset": [6, 7, 6], "radius": 9, "stiffness": 420, "damping": 13, "gravity": 0.05, "max": 1.6, "unless": "\\bR (Breast|Pec)" },
+      { "id": "Belly", "bone": "NPC Spine [Spn0]", "offset": [0, 7, 3], "radius": 10, "stiffness": 340, "damping": 12, "gravity": 0.08, "max": 1.8, "unless": "Belly" },
+      { "id": "Glute left", "bone": "NPC Pelvis [Pelv]", "offset": [-6, -7, -2], "radius": 10, "stiffness": 320, "damping": 10, "gravity": 0.08, "max": 2.2, "unless": "\\bL (Butt|Glute)" },
+      { "id": "Glute right", "bone": "NPC Pelvis [Pelv]", "offset": [6, -7, -2], "radius": 10, "stiffness": 320, "damping": 10, "gravity": 0.08, "max": 2.2, "unless": "\\bR (Butt|Glute)" },
+      { "id": "Thigh left", "bone": "NPC L Thigh [LThg]", "offset": [0, 0, -14], "radius": 11, "stiffness": 420, "damping": 14, "gravity": 0, "max": 1.2, "unless": "\\bL (Front|Rear)Thigh" },
+      { "id": "Thigh right", "bone": "NPC R Thigh [RThg]", "offset": [0, 0, -14], "radius": 11, "stiffness": 420, "damping": 14, "gravity": 0, "max": 1.2, "unless": "\\bR (Front|Rear)Thigh" }
+    ]
+  },
+  {
+    "families": "^(?!character$|demo_mannequin$).*",
+    "regions": [
+      { "id": "Belly", "bone": "/(spine|spn|torso)/i", "offset": [0, 0, -10], "radius": 16, "stiffness": 300, "damping": 11, "gravity": 0.1, "max": 2.5, "unless": "Belly" }
+    ]
+  }
+]

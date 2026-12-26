@@ -1,0 +1,1 @@
+{ "appId": "io.github.slav.viewer", "appName": "SLAV", "webDir": "dist", "backgroundColor": "#14161a", "android": { "allowMixedContent": false } }
