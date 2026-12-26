@@ -10,7 +10,7 @@ A viewer and pose editor for Skyrim animation packs. It runs in the browser on a
 | --- | --- |
 | PC | `npm install`, then `npm start`, and open http://localhost:4173. Chrome or Edge can also open a mod folder without copying it. |
 | Phone | Open the latest run of the **build** workflow under Actions, download `slav-apk`, unzip it and install `SLAV.apk`. Pushing a tag such as `v0.1.0` attaches the APK to a release instead. |
-| Build the APK yourself | With the Android SDK and Java 21: `npm run android:apk`. |
+| Build the APK yourself | With the Android SDK, Java 21 and Node 24: `npm run android:apk`. |
 
 ## What to import (Mods tab)
 
