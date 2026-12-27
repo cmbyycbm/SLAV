@@ -1,0 +1,22 @@
+# this repository holds the viewer's own code only: no game files, mods, packs, saves, keys or builds
+config.json
+tools/
+packs/
+user/
+screenshots/
+*.apk
+*.keystore*
+*.hkx
+*.nif
+*.dds
+*.tri
+*.bsa
+*.esp
+*.esm
+*.esl
+*.osp
+*.osd
+*.zip
+*.7z
+*.rar
+*.idsig
