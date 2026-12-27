@@ -141,7 +141,7 @@ const P = {
   NiStringExtraData(r, c) { return { name: S(r, c), value: S(r, c) }; },
 };
 P.NiKeyframeController = P.NiTransformController; P.NiKeyframeData = P.NiTransformData;
-P.BSDismemberSkinInstance = P.NiSkinInstance;
+P.BSDismemberSkinInstance = (r, c) => { const o = P.NiSkinInstance(r, c); o.slots = []; for (let i = r.u32(); i > 0; i--) { r.u16(); o.slots.push(r.u16()); } return o; }; // body slots: 30 head, 32 body, 33 hands, 37 feet…
 P.BSSubIndexTriShape = P.BSMeshLODTriShape = P.BSLODTriShape = P.BSTriShape;
 P.BSDynamicTriShape = (r, c) => { const o = P.BSTriShape(r, c); const n = r.u32() / 16; if (n) { o.dyn = new Float32Array(n * 3); for (let i = 0; i < n; i++) { o.dyn[i * 3] = r.f32(); o.dyn[i * 3 + 1] = r.f32(); o.dyn[i * 3 + 2] = r.f32(); r.f32(); } } return o; };
 P.NiTriStrips = P.NiTriShape;
@@ -309,7 +309,7 @@ export function buildNIF(nif, opts = {}) {
         const names = G.skin.bones.map(x => B[x] ? B[x].name : '');
         const inv = G.skin.bones.map((x, k) => sd && sd.bones[k] ? nifMatrix(sd.bones[k].xf.rot, sd.bones[k].xf.trans, sd.bones[k].xf.scale) : new THREE.Matrix4());
         obj = new THREE.SkinnedMesh(G.g, mat);
-        skinned.push({ mesh: obj, boneNames: names, boneInv: inv, partitions: G.skin.bones.length });
+        skinned.push({ mesh: obj, boneNames: names, boneInv: inv, partitions: G.skin.bones.length, slots: G.skin.slots });
       } else obj = new THREE.Mesh(G.g, mat);
       obj.castShadow = obj.receiveShadow = !mat.userData.effect; if (mat.userData.hide || /^Virtual|Collision/i.test(b.name)) obj.visible = false;
       shapes.push(obj);

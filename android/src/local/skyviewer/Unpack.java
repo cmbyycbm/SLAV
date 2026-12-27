@@ -8,7 +8,7 @@ import java.util.*;
 import java.util.zip.*;
 import org.apache.commons.compress.archivers.sevenz.*;
 
-/** Extracts the useful files of a zip / 7z / rar: every folder that holds meshes/, slanims/ or calientetools/ counts as a Data root. */
+/** Extracts the useful files of a zip / 7z / rar: every folder that holds meshes/, textures/, slanims/ or calientetools/ counts as a Data root. */
 class Unpack {
   final File out; final Store st; final String name; int files, anims; long t;
   final TreeSet<String> roots = new TreeSet<>((a, b) -> a.length() != b.length() ? b.length() - a.length() : a.compareTo(b)); // longest first
@@ -17,11 +17,20 @@ class Unpack {
   static String clean(String p) { p = p.replace('\\', '/').toLowerCase(Locale.ROOT); while (p.startsWith("/")) p = p.substring(1); for (String s : p.split("/")) if (s.equals("..")) return null; return p; }
   void scan(String p) {
     p = clean(p); if (p == null) return; String[] s = p.split("/"); StringBuilder pre = new StringBuilder();
-    for (int i = 0; i < s.length - 1; i++) { if (s[i].matches("meshes|slanims|calientetools")) { roots.add(pre.toString()); return; } pre.append(s[i]).append('/'); }
+    for (int i = 0; i < s.length - 1; i++) { if (s[i].matches("meshes|textures|slanims|calientetools")) { roots.add(pre.toString()); return; } pre.append(s[i]).append('/'); }
   }
   File target(String p) { p = clean(p); if (p == null || !Store.KEEP.matcher(p).find()) return null; for (String r : roots) if (p.startsWith(r)) { File f = new File(out, p.substring(r.length())); f.getParentFile().mkdirs(); return f; } return null; }
   void count(File f) { files++; if (f.getName().endsWith(".hkx")) anims++; long n = System.currentTimeMillis(); if (n - t > 500) { t = n; st.status("working", "Extracting " + name + ": " + files + " files"); } }
-  void check() throws IOException { if (roots.isEmpty()) throw new IOException("No animations found: the archive has no meshes or SLAnims folder."); }
+  void check() throws IOException { if (roots.isEmpty()) throw new IOException("Nothing to install: the archive has no meshes, textures or SLAnims folder."); }
+
+  interface Progress { void at(int percent); }
+  /** The app's own archive: every file, as it is. */
+  static void everything(File arc, File out, Progress pr) throws IOException {
+    byte[] b = new byte[1 << 16]; int n; long done = 0, all = 1; try (SevenZFile z = new SevenZFile(arc)) {
+      for (SevenZArchiveEntry x : z.getEntries()) all += x.getSize(); SevenZArchiveEntry x;
+      while ((x = z.getNextEntry()) != null) { String p = x.isDirectory() ? null : clean(x.getName()); if (p == null) continue; File f = new File(out, p); f.getParentFile().mkdirs(); try (OutputStream o = new FileOutputStream(f)) { while ((n = z.read(b)) > 0) { o.write(b, 0, n); done += n; } } pr.at((int) (done * 100 / all)); }
+    }
+  }
 
   static int[] run(File arc, File out, Store st, String name) throws Exception {
     Unpack u = new Unpack(out, st, name); byte[] h = new byte[8], b = new byte[1 << 16]; int n; try (InputStream i = new FileInputStream(arc)) { i.read(h); }

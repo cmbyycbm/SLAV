@@ -149,12 +149,15 @@ export class Actor {
     const file = typeof path !== 'string' ? path : null; if (file) path = file.name;
     const src = !file && norm(path).match(/^mods\/[^/]+\//)?.[0] || ''; if (src) await vfs.useMod(src.split('/')[1]);
     const g = file ?buildNIF(parseNIF(await file.arrayBuffer())) : await loadNIF(path), cont = new THREE.Group(); cont.name = path; cont.userData.path = norm(path);
+    // does it cover the body? Skyrim meshes list their body slots (32 = body); files without slots count when they follow both spine and thighs
+    cont.userData.covers = g.userData.skinned.some(s => s.mesh.visible && (s.slots?.length ? s.slots.includes(32) : s.boneNames.some(n => /Spine1/.test(n)) && s.boneNames.some(n => /L Thigh/.test(n))));
     const tri = g.userData.extra.BODYTRI;
     for (const s of g.userData.skinned) {
       const bones = s.boneNames.map((n, i) => this.ensureBone(n, s.boneInv[i]));
       s.mesh.removeFromParent(); s.mesh.position.set(0, 0, 0); s.mesh.quaternion.identity(); s.mesh.scale.set(1, 1, 1);
       cont.add(s.mesh); s.mesh.bind(new THREE.Skeleton(bones, s.boneInv), new THREE.Matrix4()); s.mesh.frustumCulled = false;
       s.mesh.userData.base = s.mesh.geometry.attributes.position.array.slice();
+      if (/^mods\/hunks of tamriel\/.*body/.test(norm(path))) closeHoles(s.mesh); // the app's copy ships without the separate groin pieces
       this.prepMesh(s.mesh);
     }
     // rigid (non-skinned) shapes: attach to Prn bone or root
@@ -190,8 +193,8 @@ export class Actor {
   }
   meshes() { const r = []; for (const g of [...this.parts.values(), ...this.items]) g.traverse(o => o.isMesh && r.push(o)); return r; }
   refreshVisibility() {
-    // hide body parts covered by items flagged as body replacers (simple rule: item containing 'body' hides body)
-    const cover = this.items.some(i => i.visible !== false && /cuirass|body|outfit|robe|armor|clothes/i.test(i.userData.path) && !/\bhelm|glove|boot/i.test(i.userData.path));
+    // the body is hidden only under items that cover the body slot (outfits bring their own skin); masks, gloves, jewelry leave it alone
+    const cover = this.items.some(i => i.visible !== false && i.userData.covers);
     const b = this.parts.get('body'); if (b) b.visible = !cover || !!this.forceBody;
   }
   // Skyrim skin albedo is dark (the game brightens it with its skin shader): gain + a soft subsurface glow from the diffuse map
@@ -336,6 +339,17 @@ function openEdge(m) {
   for (let t = 0; t < ix.length; t += 3) for (let e = 0; e < 3; e++) { const a = v[ix[t + e]], b = v[ix[t + (e + 1) % 3]]; if (a !== b) E.set(key(a, b), (E.get(key(a, b)) || 0) + 1); }
   const open = new Set(); for (const [k, n] of E) if (n === 1) { open.add(Math.floor(k / 1e6)); open.add(k % 1e6); }
   const out = []; for (let i = 0; i < v.length; i++) if (open.has(v[i])) out.push(i); return m.userData.openEdge = out;
+}
+// fill openings around the pelvis with the surrounding skin (no new vertices, so sliders and bones keep working)
+function closeHoles(m) {
+  const g = m.geometry, p = m.userData.base, ix = g.index.array, id = new Map(), v = [], rep = [];
+  for (let i = 0; i < p.length / 3; i++) { const k = `${Math.round(p[i * 3] * 200)},${Math.round(p[i * 3 + 1] * 200)},${Math.round(p[i * 3 + 2] * 200)}`; if (!id.has(k)) { id.set(k, id.size); rep.push(i); } v.push(id.get(k)); }
+  const E = new Set(), next = new Map(), add = []; for (let t = 0; t < ix.length; t += 3) for (let e = 0; e < 3; e++) E.add(v[ix[t + e]] + '_' + v[ix[t + (e + 1) % 3]]);
+  for (const k of E) { const [a, b] = k.split('_').map(Number); if (a !== b && !E.has(b + '_' + a)) next.set(a, b); }
+  while (next.size) { const loop = [], s = next.keys().next().value; for (let a = s; next.has(a);) { loop.push(a); const b = next.get(a); next.delete(a); a = b; }
+    let x = 0, z = 0; for (const a of loop) { x += p[rep[a] * 3] / loop.length; z += p[rep[a] * 3 + 2] / loop.length; } if (loop.length < 3 || Math.abs(x) > 4 || z < 50 || z > 85) continue;
+    for (let i = 1; i < loop.length - 1; i++) add.push(rep[loop[0]], rep[loop[i + 1]], rep[loop[i]]); }
+  if (add.length) g.setIndex([...ix, ...add]);
 }
 const wrap = m => ({ traverse: f => f(m) });
 const HUMAN_COLL = [

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 
 import { loadNIF, sweepTextures } from './nif.js';
 import { dispose } from './actor.js';
+import { vfs } from './vfs.js';
 import { getIndex, cellRefs } from './esm.js';
 
 export const ENVS = {
@@ -23,7 +24,7 @@ export class Environment {
     if (e.build) return e.build(this);
     try { await this.loadCell(e.cell, log); } catch (err) { console.warn(err); log('Cell failed: ' + err.message + ' — using dungeon'); dungeon(this); }
   }
-  async listCells(log) { const idx = await getIndex(log); return idx.cells.filter(c => c.o && c.e).map(c => c.e).sort(); }
+  async listCells(log) { const idx = await getIndex(log); return idx.cells.filter(c => c.o && c.e && (!c.k || vfs.index.has(c.k))).map(c => c.e).sort(); }
   async loadCell(edid, log) {
     const idx = await getIndex(log), cell = idx.cells.find(c => c.e.toLowerCase() === edid.toLowerCase());
     if (!cell) throw new Error('No cell ' + edid);

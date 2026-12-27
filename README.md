@@ -18,13 +18,14 @@ The Data path and port are in `config.json` (made from `config.example.json` on 
 - Touch: drag to orbit, two fingers to pan and pinch, tap to select, double-tap to focus. On a phone the panels open as sheets.
 
 ## Animation packs (📦 Packs tab)
-Install a pack from a download link or a file (zip, 7z, rar), remove it again, or load a list of packs and pick from it. A pack is any archive with a `meshes` or `SLAnims` folder; it goes to `packs/<name>/` and the game folder is never changed. Links to Google Drive, Dropbox and GitHub files work directly; sites that need a login need the file downloaded first.
+Install a pack from a download link or a file (zip, 7z, rar), remove it again, or load a list of packs and pick from it. A pack is any archive with a `meshes`, `textures` or `SLAnims` folder; it goes to `packs/<name>/` and the game folder is never changed. Links to Google Drive, Dropbox and GitHub files work directly; sites that need a login need the file downloaded first.
 A list is a JSON file at any link: `[{ "name": "My pack", "url": "https://…/pack.zip", "info": "optional text" }]`.
 
 ## Android app
 `android/` holds a small Java shell around the same `web/` files. `Store.java` answers the same addresses as `server.ps1`, from files built into the APK and from installed packs.
 1. Start `server.ps1 -Port 8791 -Export <SkyViewer>\tools\android-assets`, open the viewer on that port and run `(await import('/js/exporter.js')).run(console.log)` in the browser console. It exports people, races, clothes, creatures, furniture, the game's animations and the rooms in `ROOMS`.
-2. Run `android/build.ps1` (add `-Repack` after a new export). It needs a JDK, the Android SDK (platform and build-tools 34) and the commons-compress, xz, junrar and slf4j-api jars in `tools/`.
+2. Run `android/pack-assets.ps1`. It shrinks the export into `core.7z`, which goes into the APK and is unpacked on first start, and optional packs (Armor, Clothes, Creatures, Rooms, Animations) that you open in the app's Packs tab.
+3. Run `android/build.ps1`. It needs a JDK, the Android SDK (platform and build-tools 34) and the commons-compress, xz, junrar and slf4j-api jars in `tools/`.
 Phones without desktop texture formats decode them in software (`web/js/dds.js`). RAR5 archives are not supported in the app.
 
 ## Races

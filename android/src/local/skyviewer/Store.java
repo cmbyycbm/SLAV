@@ -13,23 +13,36 @@ import org.json.*;
 /** Same addresses as server.ps1: web files and base assets from the APK, packs and saves from app storage. All data paths are lower case. */
 class Store {
   static final Pattern KEEP = Pattern.compile("\\.(hkx|json|txt|nif|tri|dds|psc|osp|osd|xml|esp|esm|esl)$");
-  final Context c; final File user, packs; final TreeSet<String> base = new TreeSet<>(), mods = new TreeSet<>(); byte[] baseJson = "[]".getBytes();
+  final Context c; final File user, packs; final File core; volatile TreeMap<String, File> base = new TreeMap<>(); volatile TreeSet<String> mods = new TreeSet<>();
+  volatile String boot = "Starting", bootError; final java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(1);
   volatile TreeMap<String, File> loose = new TreeMap<>();
 
   Store(Context c) {
-    this.c = c; user = new File(c.getFilesDir(), "user"); File ext = c.getExternalFilesDir(null); packs = new File(ext != null ? ext : c.getFilesDir(), "packs"); user.mkdirs(); packs.mkdirs();
+    this.c = c; core = new File(c.getFilesDir(), "core"); user = new File(c.getFilesDir(), "user"); File ext = c.getExternalFilesDir(null); packs = new File(ext != null ? ext : c.getFilesDir(), "packs"); user.mkdirs(); packs.mkdirs();
     new File(user, "install.json").delete();
-    try {
-      baseJson = all(c.getAssets().open("index.json")); JSONArray a = new JSONArray(new String(baseJson, StandardCharsets.UTF_8));
-      for (int i = 0; i < a.length(); i++) { String p = a.getString(i); base.add(p); if (p.startsWith("mods/")) mods.add(p.split("/")[1]); }
-    } catch (Exception e) { android.util.Log.w("SkyViewer", "no built-in assets", e); }
+    File[] l0 = c.getFilesDir().listFiles(); if (l0 != null) for (File f : l0) if (f.getName().startsWith("core.tmp")) wipe(f);
     File[] l = packs.listFiles(); if (l != null) for (File f : l) if (f.getName().startsWith(".")) wipe(f); // leftovers of an interrupted install
-    reindex();
+    new Thread(() -> { try { unpackCore(); } catch (Throwable e) { bootError = String.valueOf(e.getMessage()); } reindex(); ready.countDown(); }).start();
   }
   static byte[] all(InputStream in) throws IOException { try (InputStream i = in) { ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[65536]; int n; while ((n = i.read(b)) > 0) o.write(b, 0, n); return o.toByteArray(); } }
   static void wipe(File f) { File[] l = f.listFiles(); if (l != null) for (File x : l) wipe(x); f.delete(); }
   File[] packDirs() { File[] l = packs.listFiles(f -> f.isDirectory() && !f.getName().startsWith(".")); if (l == null) return new File[0]; Arrays.sort(l); return l; }
-  void reindex() { TreeMap<String, File> m = new TreeMap<>(); for (File p : packDirs()) walk(p, "", m); loose = m; }
+  /** The game files travel in the APK as assets/core.7z; they are unpacked once per app version. */
+  void unpackCore() throws Exception {
+    String v; try { v = new String(all(c.getAssets().open("core.version")), StandardCharsets.UTF_8).trim(); } catch (IOException e) { return; }
+    File mark = new File(core, "version.txt"); if (mark.isFile() && new String(all(new FileInputStream(mark)), StandardCharsets.UTF_8).equals(v)) return;
+    File arc = new File(c.getFilesDir(), "core.tmp7z"), tmp = new File(c.getFilesDir(), "core.tmp"); wipe(tmp); boot = "First start: preparing the game files";
+    try (InputStream i = c.getAssets().open("core.7z"); OutputStream o = new FileOutputStream(arc)) { byte[] b = new byte[1 << 18]; int n; while ((n = i.read(b)) > 0) o.write(b, 0, n); }
+    try { Unpack.everything(arc, tmp, p -> boot = "First start: preparing the game files " + p + "%"); } finally { arc.delete(); }
+    try (OutputStream o = new FileOutputStream(new File(tmp, "version.txt"))) { o.write(v.getBytes(StandardCharsets.UTF_8)); }
+    wipe(core); if (!tmp.renameTo(core)) throw new IOException("Could not store the game files");
+  }
+  /** Packs that carry skyviewer-base.txt extend the built-in game files; all others are ordinary mods. */
+  void reindex() {
+    TreeMap<String, File> m = new TreeMap<>(), b = new TreeMap<>(); walk(core, "", b); for (File p : packDirs()) walk(p, "", new File(p, "skyviewer-base.txt").isFile() ? b : m);
+    for (String k : new String[] { "version.txt", "pack.json", "skyviewer-base.txt" }) b.remove(k); TreeSet<String> d = new TreeSet<>(); for (String k : b.tailMap("mods/", true).keySet()) { if (!k.startsWith("mods/")) break; d.add(k.split("/")[1]); }
+    base = b; mods = d; loose = m;
+  }
   static void walk(File d, String pre, Map<String, File> m) { File[] l = d.listFiles(); if (l != null) for (File f : l) { String k = pre + f.getName().toLowerCase(Locale.ROOT); if (f.isDirectory()) walk(f, k + "/", m); else m.putIfAbsent(k, f); } }
 
   // ---- requests ----
@@ -43,6 +56,7 @@ class Store {
     catch (IOException e) { return text(404, "Not Found", ""); }
   }
   WebResourceResponse file(File f, Map<String, String> rq) {
+    if (f == null) return text(404, "Not Found", "");
     try {
       long len = f.length(), a = 0, b = len - 1; int code = 200; Map<String, String> h = headers(); String r = null; for (Map.Entry<String, String> e : rq.entrySet()) if (e.getKey().equalsIgnoreCase("range")) r = e.getValue();
       Matcher m = r == null ? null : Pattern.compile("bytes=(\\d+)-(\\d*)").matcher(r);
@@ -61,14 +75,16 @@ class Store {
   WebResourceResponse serve(Uri u, Map<String, String> rq) {
     try {
       String p = u.getPath(); if (p == null || p.equals("/")) p = "/index.html"; for (String s : p.split("/")) if (s.equals("..")) return text(403, "Forbidden", "");
-      if (p.startsWith("/base/")) return asset(p.substring(1).toLowerCase(Locale.ROOT));
-      if (p.startsWith("/mods/")) return asset("base" + p.toLowerCase(Locale.ROOT));
+      if (p.equals("/api/boot")) return json(new JSONObject().put("done", ready.getCount() == 0).put("msg", bootError != null ? "Could not prepare the game files: " + bootError : boot));
+      if (p.startsWith("/base/") || p.startsWith("/mods/") || p.startsWith("/api/")) ready.await();
+      if (p.startsWith("/base/")) return file(base.get(p.substring(6).toLowerCase(Locale.ROOT)), rq);
+      if (p.startsWith("/mods/")) return file(base.get(p.substring(1).toLowerCase(Locale.ROOT)), rq);
       if (p.startsWith("/data/")) { File f = loose.get(p.substring(6).toLowerCase(Locale.ROOT)); return f == null ? text(404, "Not Found", "") : file(f, rq); }
       if (p.startsWith("/user/")) { File f = new File(user, new File(p).getName()); return f.isFile() ? file(f, rq) : asset("user/" + f.getName()); }
       switch (p) {
-        case "/api/base": return json(baseJson);
+        case "/api/base": return json(new JSONArray(base.keySet()));
         case "/api/mods": return json(new JSONArray(mods));
-        case "/api/modfind": return json(new JSONArray());
+        case "/api/modfind": { JSONArray a = new JSONArray(); for (String m : mods) { JSONArray l = ls("mods/" + m, q(u, "dir"), q(u, "pattern"), q(u, "rec").equals("1")); for (int i = 0; i < l.length(); i++) a.put("mods/" + m + "/" + l.getString(i)); } return json(a); }
         case "/api/ls": return json(ls(q(u, "root"), q(u, "dir"), q(u, "pattern"), q(u, "rec").equals("1")));
         case "/api/userls": { Pattern g = glob(q(u, "pattern").isEmpty() ? "scene_*.json" : q(u, "pattern")); JSONArray a = new JSONArray(); String[] l = user.list(); if (l != null) { Arrays.sort(l); for (String n : l) if (g.matcher(n).matches()) a.put(n); } return json(a); }
         case "/api/packs": return json(packList());
@@ -80,7 +96,7 @@ class Store {
   JSONArray ls(String root, String dir, String pat, boolean rec) {
     JSONArray a = new JSONArray(); Pattern g = glob(pat); dir = dir.replace('\\', '/').toLowerCase(Locale.ROOT).replaceAll("^/+|/+$", "");
     String rp = root.isEmpty() ? "" : root.toLowerCase(Locale.ROOT) + "/", pre = rp + (dir.isEmpty() ? "" : dir + "/");
-    for (String k : (rp.isEmpty() ? loose.navigableKeySet() : base).tailSet(pre, true)) {
+    for (String k : (rp.isEmpty() ? loose : base).navigableKeySet().tailSet(pre, true)) {
       if (!k.startsWith(pre)) break; String rest = k.substring(pre.length()); int i = rest.lastIndexOf('/');
       if ((rec || i < 0) && g.matcher(rest.substring(i + 1)).matches()) a.put(k.substring(rp.length()));
     }
@@ -139,7 +155,7 @@ class Store {
       status("working", "Extracting " + n); int[] cnt = Unpack.run(arc, out, this, n);
       JSONObject info = new JSONObject().put("name", n).put("source", url == null ? JSONObject.NULL : url).put("animations", cnt[1]).put("files", cnt[0]);
       try (OutputStream o = new FileOutputStream(new File(out, "pack.json"))) { o.write(info.toString().getBytes(StandardCharsets.UTF_8)); }
-      File dst = new File(packs, n); wipe(dst); if (!out.renameTo(dst)) throw new IOException("Could not move the pack into place"); reindex(); status("done", n + " installed: " + cnt[1] + " animations");
+      File dst = new File(packs, n); wipe(dst); if (!out.renameTo(dst)) throw new IOException("Could not move the pack into place"); reindex(); status("done", n + " installed: " + (cnt[1] > 0 ? cnt[1] + " animations" : cnt[0] + " files"));
     } catch (Throwable e) { status("error", e instanceof OutOfMemoryError ? "Not enough memory to open this archive. Repack it as a zip." : e.getMessage() == null ? e.toString() : e.getMessage()); }
     finally { wipe(tmp); }
   }

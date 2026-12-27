@@ -81,14 +81,15 @@ class BSA {
 export const vfs = {
   index: new Map(), loose: null, cache: new Map(),
   async init(log = () => {}) {
+    while (window.SkyBridge) { const b = await (await fetch('/api/boot')).json(); if (b.done) break; log(b.msg); await new Promise(r => setTimeout(r, 300)); }
     const bsas = (await (await fetch('/api/ls?dir=&pattern=*.bsa')).json()).map(p => p.split('/').pop());
     bsas.sort((a, b) => (b.startsWith('Skyrim') - a.startsWith('Skyrim')) || a.localeCompare(b));
     await this.refreshLoose();
-    // Android: files built into the app behave like a game archive
-    try { const r = await fetch('/api/base'); if (r.ok) { const bsa = { read: async e => (await fetch('/base/' + e.p.split('/').map(encodeURIComponent).join('/'))).arrayBuffer() }; for (const p of await r.json()) this.index.set(p, { bsa, p }); } } catch { }
     for (const n of bsas) { if (/sounds|voices|interface|shaders/i.test(n)) continue; log('Indexing ' + n); try { await new BSA(n).open(this.index); } catch (e) { console.warn(n, e); } }
   },
-  async refreshLoose() { const s = new Set(); await Promise.all(['meshes', 'textures'].map(async d => { for (const p of await this.listLoose(d, '*', 1)) s.add(norm(p)); })); this.loose = s; this.cache.clear(); },
+  async refreshLoose() { const s = new Set(); await Promise.all(['meshes', 'textures'].map(async d => { for (const p of await this.listLoose(d, '*', 1)) s.add(norm(p)); })); this.loose = s; this.cache.clear();
+    // Android: files built into the app, and packs that extend them, behave like a game archive
+    if (window.SkyBridge) { const bsa = { read: async e => (await fetch('/base/' + e.p.split('/').map(encodeURIComponent).join('/'))).arrayBuffer() }; for (const [k, e] of this.index) if (e.bsa.app) this.index.delete(k); bsa.app = true; for (const p of await (await fetch('/api/base')).json()) this.index.set(p, { bsa, p }); } },
   async listLoose(dir, pattern = '*', rec = 1) {
     return (await (await fetch(`/api/ls?dir=${encodeURIComponent(dir)}&pattern=${encodeURIComponent(pattern)}&rec=${rec}`)).json());
   },

@@ -23,6 +23,24 @@ export function trimDDS(buf, max) {
   if (off === head) return buf; const out = new Uint8Array(head + buf.byteLength - off); out.set(new Uint8Array(buf, 0, head)); out.set(new Uint8Array(buf, off), head);
   const o = new DataView(out.buffer); o.setUint32(12, h, true); o.setUint32(16, w, true); o.setUint32(28, mips, true); if (bs) o.setUint32(20, Math.ceil(w / 4) * Math.ceil(h / 4) * bs, true); return out.buffer;
 }
+// Hunks of Tamriel body for the app: body, hands, feet and their shape sliders from the installed BodySlide files, without the anus shape and its sliders
+export async function exportBody() {
+  const BS = 'calientetools/bodyslide/', all = await vfs.modFind(BS + 'slidersets', 'hunks of tamriel.osp'), osp = all.find(p => /hunks of tamriel[^/]*0\.2\.0/.test(p)) || all[0]; if (!osp) return [];
+  const src = osp.match(/^mods\/[^/]+\//)[0], out = 'mods/hunks of tamriel/', done = [], NO = /anus|anal/i;
+  const put = async (p, b) => { const r = await fetch('/api/export?path=' + encodeURIComponent('base/' + p), { method: 'POST', body: b }); if (!r.ok) throw new Error(p); done.push(p); };
+  const clean = (doc, sel, attr) => { for (const e of [...doc.querySelectorAll(sel)]) if (NO.test(e.getAttribute(attr) || '') || (sel === 'Shape' && NO.test(e.textContent))) e.remove(); };
+  const d = new DOMParser().parseFromString(await vfs.text(osp), 'text/xml'); for (const s of [...d.querySelectorAll('SliderSet')]) if (/1st Person/i.test(s.getAttribute('name'))) s.remove(); else s.setAttribute('name', s.getAttribute('name').replace(/ 3BBB - SOS/, ''));
+  clean(d, 'Slider', 'name'); clean(d, 'Data', 'target'); clean(d, 'Shape', 'target'); await put(out + BS + 'slidersets/hunks of tamriel.osp', new XMLSerializer().serializeToString(d));
+  for (const s of d.querySelectorAll('SliderSet')) { const dir = BS + 'shapedata/' + s.querySelector('DataFolder').textContent.trim().toLowerCase() + '/', f = s.querySelector('SourceFile').textContent.trim().toLowerCase();
+    const nb = (await vfs.get(src + dir + f)).slice(0), N = parseNIF(nb), u8 = new Uint8Array(nb), dv = new DataView(nb); // unlink unwanted shapes: their child reference becomes -1
+    for (const b of N.blocks) if (b.children?.some(i => i >= 0 && NO.test(N.blocks[i]?.name || ''))) { const n = b.children.length; for (let o = 0; o + 4 + n * 4 <= u8.length; o++) if (dv.getInt32(o, true) === n && b.children.every((c, k) => dv.getInt32(o + 4 + k * 4, true) === c)) { b.children.forEach((c, k) => { if (NO.test(N.blocks[c]?.name || '')) dv.setInt32(o + 4 + k * 4, -1, true); }); break; } }
+    await put(out + dir + f, nb);
+    const of = f.replace(/\.nif$/, '.osd'), ob = await vfs.get(src + dir + of); if (!ob) continue; const v = new DataView(ob), parts = []; let o = 12, c = 0; // copy the slider data entry by entry
+    for (let k = v.getUint32(8, true); k > 0; k--) { const a = o, l = v.getUint8(o), nm = String.fromCharCode(...new Uint8Array(ob, o + 1, l)); o += 1 + l; o += 2 + v.getUint16(o, true) * 14; if (!NO.test(nm)) { parts.push(ob.slice(a, o)); c++; } }
+    const h = ob.slice(0, 12); new DataView(h).setUint32(8, c, true); await put(out + dir + of, new Blob([h, ...parts])); }
+  for (const p of (await vfs.modFind(BS + 'sliderpresets', 'sam-like*.xml')).filter(p => p.includes('hunks of tamriel'))) { const x = new DOMParser().parseFromString(await vfs.text(p), 'text/xml'); clean(x, 'SetSlider', 'name'); await put(out + p.replace(/^mods\/[^/]+\//, ''), new XMLSerializer().serializeToString(x)); }
+  return done;
+}
 export async function run(log = () => { }) {
   const done = new Map(), missing = [], stat = {}; let group = '';
   const put = async (path, data) => { const n = data.byteLength ?? data.length; stat[group] = (stat[group] || 0) + n; const r = await fetch('/api/export?path=' + encodeURIComponent(path), { method: 'POST', body: data }); if (!r.ok) throw new Error('export ' + path + ' ' + r.status); };
@@ -56,6 +74,6 @@ export async function run(log = () => { }) {
     log('room ' + c.e); const refs = await cellRefs(idx, c), j = 'cell_' + c.e.toLowerCase() + '.json'; await put('user/' + j, JSON.stringify(refs)); cells.push({ e: c.e, id: c.id, l: c.l, o: 1, j });
     await pool(new Set(refs.map(x => x.model).filter(m => m && !/marker|fx\/|effects\/fx/i.test(m))), m => nif('meshes/' + m, { vanilla: true })); }
   await put('user/esm_index.json', JSON.stringify({ cells, bases: {}, anio: {} })); await put('user/refnames.json', await (await fetch('/user/refnames.json')).text());
-  const ok = (await Promise.all([...done].map(async ([p, b]) => await b ? p : null))).filter(Boolean).sort(); await put('index.json', JSON.stringify(ok));
+  const ok = (await Promise.all([...done].map(async ([p, b]) => await b ? p : null))).filter(Boolean).concat(await exportBody()).sort(); await put('index.json', JSON.stringify(ok));
   return { files: ok.length, mb: Object.fromEntries(Object.entries(stat).map(([k, v]) => [k, +(v / 1048576).toFixed(1)])), missing: missing.length, sample: missing.slice(0, 25) };
 }

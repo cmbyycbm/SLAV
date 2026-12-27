@@ -1,4 +1,4 @@
-﻿# Installs one pack into SkyViewer/packs. Started by server.ps1 with a job file {name, url, file}; writes progress to user/install.json.
+# Installs one pack into SkyViewer/packs. Started by server.ps1 with a job file {name, url, file}; writes progress to user/install.json.
 param([string]$Job)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path; $Packs = Join-Path $Root 'packs'; $Status = Join-Path $Root 'user\install.json'
@@ -29,8 +29,8 @@ try {
   elseif ($h[0] -eq 0x50 -and $h[1] -eq 0x4B) { Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($arc, $ex) }
   else { throw 'Install 7-Zip to open 7z and rar files.' }
   # every folder that contains meshes/ or SLAnims/ is a Data root (installers with options have several)
-  $roots = @(@($ex) + @([IO.Directory]::EnumerateDirectories($ex, '*', 'AllDirectories')) | ? { (Test-Path -LiteralPath "$_\meshes") -or (Test-Path -LiteralPath "$_\SLAnims") -or (Test-Path -LiteralPath "$_\CalienteTools") } | ? { $_ -notmatch '\\(meshes|textures)\\' })
-  if (-not $roots.Count) { throw 'No animations found: the archive has no meshes or SLAnims folder.' }
+  $roots = @(@($ex) + @([IO.Directory]::EnumerateDirectories($ex, '*', 'AllDirectories')) | ? { (Test-Path -LiteralPath "$_\meshes") -or (Test-Path -LiteralPath "$_\textures") -or (Test-Path -LiteralPath "$_\SLAnims") -or (Test-Path -LiteralPath "$_\CalienteTools") } | ? { $_ -notmatch '\\(meshes|textures)\\' })
+  if (-not $roots.Count) { throw 'Nothing to install: the archive has no meshes, textures or SLAnims folder.' }
   $dst = Join-Path $tmp 'pack'; New-Item -ItemType Directory $dst | Out-Null; $count = 0; $anim = 0
   foreach ($r in $roots) { foreach ($f in [IO.Directory]::EnumerateFiles($r, '*', 'AllDirectories')) {
     if ($Keep -notcontains [IO.Path]::GetExtension($f).ToLower() -or ([IO.File]::GetAttributes($f) -band [IO.FileAttributes]::ReparsePoint)) { continue }
